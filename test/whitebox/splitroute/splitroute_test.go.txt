@@ -10,7 +10,8 @@ import (
 	"github.com/coredns/coredns/plugin/pkg/dnstest"
 	"github.com/coredns/coredns/request"
 	"github.com/miekg/dns"
-	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // testUpstream is a loopback DNS server. It lets the regression tests verify
@@ -226,12 +227,21 @@ func TestMosdnsConcurrentUpstreams(t *testing.T) {
 	}
 }
 
+func counterValue(t *testing.T, counter prometheus.Counter) float64 {
+	t.Helper()
+	metric := new(dto.Metric)
+	if err := counter.Write(metric); err != nil {
+		t.Fatal(err)
+	}
+	return metric.GetCounter().GetValue()
+}
+
 func TestUpstreamMetrics(t *testing.T) {
 	mock := newTestUpstream(t, "192.0.2.1")
 	g := testGroup(t, "local", 1, time.Second, mock)
 	requests := upstreamRequests.WithLabelValues(g.name, g.upstreams[0].spec)
 	failures := upstreamFailures.WithLabelValues(g.name, g.upstreams[0].spec)
-	beforeRequests, beforeFailures := testutil.ToFloat64(requests), testutil.ToFloat64(failures)
+	beforeRequests, beforeFailures := counterValue(t, requests), counterValue(t, failures)
 
 	for _, rcode := range []int{dns.RcodeSuccess, dns.RcodeNameError, dns.RcodeServerFailure, dns.RcodeRefused} {
 		mock.set(rcode, 0)
@@ -244,10 +254,10 @@ func TestUpstreamMetrics(t *testing.T) {
 	if _, err := g.exchange(t.Context(), testState("metrics.test")); err == nil {
 		t.Fatal("ignored rcode should fail")
 	}
-	if got := testutil.ToFloat64(requests) - beforeRequests; got != 5 {
+	if got := counterValue(t, requests) - beforeRequests; got != 5 {
 		t.Errorf("upstream requests = %v, want 5", got)
 	}
-	if got := testutil.ToFloat64(failures) - beforeFailures; got != 3 {
+	if got := counterValue(t, failures) - beforeFailures; got != 3 {
 		t.Errorf("upstream failures = %v, want 3", got)
 	}
 	if g.upstreamFailed(nil, context.Canceled) || !g.upstreamFailed(nil, context.DeadlineExceeded) {
