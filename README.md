@@ -11,6 +11,14 @@
 参数:<br/>
 `block_response`: 拒绝时的响应. 可接受的值: `NXDOMAIN`、 `REFUSED`、 `NODATA`、`ZERO`(A: 0.0.0.0 AAAA: [::])
 
+### [host](plugin/host/host.go)
+从 DHCP 租约中创建静态映射.<br/>
+参数:<br/>
+`srv`: `odhcpd`, `dnsmasq`, `isc`<br/>
+`slaac`: 尝试使用 mac 计算无状态 IPv6 地址.<br/>
+`interval`: 更新间隔, 默认 60s.<br/>
+`suffix`: 后缀.<br/>
+
 ### [splitroute](plugin/splitroute/setup.go)
 分流插件.<br/>
 参数:<br/>
@@ -24,9 +32,10 @@ local 上游.<br/>
 `pipeline`: (DoT Only)启用 Query Pipelining. <br/>
 `via` <br/>
 `ecs4/6` <br/>
+`no-priv-ptr`<br/>
 
 #### splitroute.remote
-见 local.
+同 local.
 
 ## LICENSE
 [BSD-3-Clause](LICENSE)<br/>
