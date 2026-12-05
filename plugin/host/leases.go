@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -15,11 +16,14 @@ import (
 
 type lease struct {
 	ip      net.IP
+	mac     net.HardwareAddr
 	name    string
 	expires time.Time
 }
 type leaseHosts struct {
 	source   string
+	interval time.Duration
+	slaac    bool
 	paths    []string
 	suffix   string
 	snapshot atomic.Pointer[leaseSnapshot]
@@ -42,10 +46,12 @@ func newLeaseHosts(source string) (*leaseHosts, error) {
 	default:
 		return nil, fmt.Errorf("host must be dnsmasq, odhcpd or isc")
 	}
-	return &leaseHosts{source: source, paths: paths, suffix: ".lan"}, nil
+	return &leaseHosts{source: source, paths: paths, suffix: ".lan", interval: 60 * time.Second}, nil
 }
 
-func (h *leaseHosts) refresh() {
+func (h *leaseHosts) refresh() { h.refreshWithSLAAC(nil) }
+
+func (h *leaseHosts) refreshWithSLAAC(ctx context.Context) {
 	for _, p := range h.paths {
 		st, err := os.Stat(p)
 		if os.IsNotExist(err) {
@@ -59,13 +65,16 @@ func (h *leaseHosts) refresh() {
 			return
 		}
 		entries := parseLeases(h.source, string(b))
+		if h.slaac && ctx != nil {
+			enrichSLAAC(ctx, entries)
+		}
 		h.publish(entries)
 		return
 	}
 	h.publish(nil)
 }
 
-func putLease(m map[string]lease, ip, hostname string, expires time.Time) {
+func putLease(m map[string]lease, ip, hostname string, expires time.Time, hardware ...string) {
 	key, err := dns.ReverseAddr(ip)
 	if err != nil {
 		return
@@ -78,7 +87,11 @@ func putLease(m map[string]lease, ip, hostname string, expires time.Time) {
 	if !validLeaseName(hostname) {
 		return
 	}
-	m[key] = lease{ip: net.ParseIP(ip), name: hostname, expires: expires}
+	l := lease{ip: net.ParseIP(ip), name: hostname, expires: expires}
+	if len(hardware) > 0 {
+		l.mac, _ = net.ParseMAC(hardware[0])
+	}
+	m[key] = l
 }
 
 func validLeaseName(name string) bool {
@@ -126,7 +139,7 @@ func parseLeases(source, text string) map[string]lease {
 		}
 		if source == "dnsmasq" && len(f) >= 5 {
 			if expires, ok := unixLease(f[0]); ok {
-				putLease(m, f[2], f[3], expires)
+				putLease(m, f[2], f[3], expires, f[1])
 			}
 		}
 		if source == "odhcpd" && net.ParseIP(f[0]) != nil {
@@ -153,7 +166,11 @@ func parseLeases(source, text string) map[string]lease {
 					continue
 				}
 				if (addr.To4() != nil && prefix == "32") || (addr.To4() == nil && prefix == "128") {
-					putLease(m, ip, f[4], expires)
+					if f[3] == "ipv4" {
+						putLease(m, ip, f[4], expires, f[2])
+					} else {
+						putLease(m, ip, f[4], expires)
+					}
 				}
 			}
 		}
@@ -178,7 +195,7 @@ func parseISC(m map[string]lease, text string) {
 		ip := tokens[i+1]
 		i += 2
 		active, valid, closed := false, false, false
-		var hostname string
+		var hostname, hardware string
 		var expires time.Time
 		start := i + 1
 		level := 1
@@ -215,6 +232,9 @@ func parseISC(m map[string]lease, text string) {
 			if len(f) == 3 && f[0] == "binding" && f[1] == "state" {
 				active = f[2] == "active"
 			}
+			if len(f) == 3 && f[0] == "hardware" && f[1] == "ethernet" {
+				hardware = f[2]
+			}
 			if len(f) == 2 && f[0] == "client-hostname" {
 				hostname, _ = strconv.Unquote(f[1])
 			}
@@ -236,7 +256,7 @@ func parseISC(m map[string]lease, text string) {
 		if !active || !valid {
 			hostname = ""
 		}
-		putLease(m, ip, hostname, expires)
+		putLease(m, ip, hostname, expires, hardware)
 	}
 }
 
@@ -314,15 +334,18 @@ func (h *leaseHosts) answer(r *dns.Msg) *dns.Msg {
 	return m
 }
 
-func (h *leaseHosts) watch(stop <-chan struct{}) {
-	tick := time.NewTicker(5 * time.Second)
+func (h *leaseHosts) watch(ctx context.Context) {
+	tick := time.NewTicker(h.interval)
 	defer tick.Stop()
+	if h.slaac {
+		h.refreshWithSLAAC(ctx)
+	}
 	for {
 		select {
-		case <-stop:
+		case <-ctx.Done():
 			return
 		case <-tick.C:
-			h.refresh()
+			h.refreshWithSLAAC(ctx)
 		}
 	}
 }
