@@ -21,6 +21,7 @@ import (
 
 	"simplifiedns.local/core/plugin/blocklist"
 	"simplifiedns.local/core/plugin/domainlist"
+	_ "simplifiedns.local/core/plugin/host"
 	_ "simplifiedns.local/core/plugin/splitroute"
 )
 
@@ -35,6 +36,7 @@ import (
 // takes the place of forward because it *is* the forwarder.
 func init() {
 	dnsserver.Directives = insertBefore(dnsserver.Directives, "cache", "blocklist")
+	dnsserver.Directives = insertBefore(dnsserver.Directives, "cache", "host")
 	dnsserver.Directives = insertBefore(dnsserver.Directives, "forward", "splitroute")
 }
 

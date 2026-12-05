@@ -86,7 +86,8 @@ type SplitRoute struct {
 	// group is started in parallel. < 0 disables the fallback entirely.
 	threshold time.Duration
 
-	hcInterval time.Duration
+	noPrivatePTR bool
+	hcInterval   time.Duration
 
 	stop chan struct{}
 	once sync.Once
@@ -100,6 +101,13 @@ func (s *SplitRoute) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.
 	if r.Opcode != dns.OpcodeQuery || len(r.Question) != 1 {
 		return s.fail(w, r, dns.RcodeFormatError, "",
 			errors.New("only single-question standard queries are supported"))
+	}
+
+	q := r.Question[0]
+	if s.noPrivatePTR && q.Qtype == dns.TypePTR && q.Qclass == dns.ClassINET && privatePTR(q.Name) {
+		m := new(dns.Msg).SetRcode(r, dns.RcodeNameError)
+		m.RecursionAvailable = true
+		return dns.RcodeNameError, w.WriteMsg(m)
 	}
 
 	state := request.Request{W: w, Req: r}

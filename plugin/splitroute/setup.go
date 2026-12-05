@@ -50,6 +50,11 @@ func setup(c *caddy.Controller) error {
 				}
 				files = append(files, args...)
 
+			case "no-priv-ptr":
+				if len(c.RemainingArgs()) != 0 {
+					return c.ArgErr()
+				}
+				s.noPrivatePTR = true
 			case "mode":
 				args := c.RemainingArgs()
 				if len(args) != 1 || (args[0] != "local_first" && args[0] != "remote_first") {

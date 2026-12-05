@@ -1,0 +1,30 @@
+package splitroute
+
+import (
+	"testing"
+
+	"github.com/coredns/coredns/plugin/pkg/dnstest"
+	"github.com/coredns/coredns/plugin/test"
+	"github.com/miekg/dns"
+)
+
+func TestNoPrivatePTR(t *testing.T) {
+	for _, tc := range []struct {
+		ip      string
+		blocked bool
+	}{{"10.1.2.3", true}, {"172.16.0.1", true}, {"172.31.255.255", true}, {"172.32.0.1", false}, {"192.168.1.1", true}, {"100.64.0.1", false}, {"fd00::1", false}} {
+		name, _ := dns.ReverseAddr(tc.ip)
+		if privatePTR(name) != tc.blocked {
+			t.Errorf("%s: unexpected private classification", tc.ip)
+		}
+		if !tc.blocked {
+			continue
+		}
+		w := dnstest.NewRecorder(&test.ResponseWriter{})
+		s := &SplitRoute{noPrivatePTR: true}
+		code, err := s.ServeDNS(t.Context(), w, new(dns.Msg).SetQuestion(name, dns.TypePTR))
+		if err != nil || code != dns.RcodeNameError || w.Msg == nil || w.Msg.Rcode != dns.RcodeNameError {
+			t.Fatalf("%s: %v code %d error %v", tc.ip, w.Msg, code, err)
+		}
+	}
+}
